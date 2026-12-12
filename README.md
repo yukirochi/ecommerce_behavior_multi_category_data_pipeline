@@ -1,8 +1,8 @@
 # E-commerce Behavior Data Pipeline
 
+![Project overview](./image2.png)
 ![Project overview](./image.png)
-
-This project builds a data pipeline for department store e-commerce behavior data. It downloads a dataset, loads it into a warehouse layer, and transforms it with dbt so it can be used for reporting and analytics.
+This project builds an end-to-end data pipeline and AI-powered analytics dashboard for department store e-commerce behavior data (10–15 GB). It downloads a dataset, loads it into a PostgreSQL warehouse layer, transforms it with dbt into a star/snowflake schema, and exposes an interactive Streamlit dashboard powered by an OpenAI-compatible LLM API that translates natural-language questions into read-only SQL queries and dynamic visualizations.
 
 ## Overview
 
@@ -10,102 +10,78 @@ The pipeline is designed to:
 
 - ingest raw e-commerce event data from a Kaggle dataset
 - automate ingestion and transformation tasks with Apache Airflow
-- stage raw data in a database-friendly structure
-- model the data with dbt for analytics-ready tables
-- support downstream reporting and business analysis
+- stage raw data in a database-friendly structure (`raw` and `staging` schemas)
+- model the data with dbt into analytics-ready star/snowflake tables (`marts` schema)
+- provide a natural-language-to-SQL dashboard via Streamlit, Plotly, and any OpenAI-compatible LLM API with strict read-only database isolation
 
 ## Technology Stack
 
-- Python
-- Apache Airflow
-- DuckDB
-- PostgreSQL
-- dbt
-- Docker / Docker Compose
-- KaggleHub
-- SQL
+- **Data Engineering & Storage:** Python, Apache Airflow, DuckDB, PostgreSQL, dbt, KaggleHub, SQL
+- **Infrastructure:** Docker / Docker Compose
+- **AI & Visualization Layer:** Streamlit, Plotly, Pandas, SQLAlchemy, OpenAI Python SDK (compatible with any OpenAI-format API endpoint)
 
 ## Project Structure
 
 - `import_data.py` - downloads the source dataset from Kaggle
 - `dags/` - Airflow DAG definitions for scheduling and orchestration
-- `data_pipeline_dbt/` - dbt project for transformations and models
+- `data_pipeline_dbt/` - dbt project for transformations and `marts` models
 - `raw_files/` - raw CSV files used by the ingestion layer
 - `config/` - pipeline configuration files
 - `logs/` - runtime logs
 - `plugins/` - custom Airflow plugins
+- `app.py` - Streamlit + Plotly dynamic Text-to-SQL analytics dashboard
 - `docker-compose.yml` and `airflow-compose.yml` - container setup for local orchestration
 
 ## Pipeline Flow
 
 1. A dataset is downloaded using KaggleHub.
-2. The ingestion script loads the raw CSV into a raw database schema.
+2. The ingestion script loads the raw CSV into the `raw` database schema.
 3. Airflow orchestrates the ingestion and dbt execution process.
-4. dbt builds transformed models for analysis.
-5. The prepared data is ready for analytics, dashboards, and reporting.
+4. dbt builds transformed models (`staging` and `marts` schemas) for analysis.
+5. Users ask plain-English questions in the Streamlit dashboard; the app sends the prompt along with `marts` DDL context to an OpenAI-compatible LLM API, validates the returned read-only SQL, executes it against PostgreSQL via the `ai_reader` role, and automatically renders the resulting Plotly chart and data table.
 
 ## Data Workflow
 
-The project follows a simple analytical pipeline pattern:
+The project follows a modern analytical pipeline pattern with decoupled AI inference:
 
-- Source data: public e-commerce behavioral dataset
-- Raw layer: CSV and database staging tables
-- Transformation layer: dbt models
-- Output: analytics tables and reporting-ready data
+- **Source data:** public e-commerce behavioral dataset
+- **Raw & Staging layers:** CSV files and PostgreSQL `raw` / `staging` schemas
+- **Transformation layer:** dbt models outputting to the `marts` schema
+- **AI Analytics layer:** decoupled Text-to-SQL orchestration connecting Streamlit to an external OpenAI-compatible LLM API endpoint and PostgreSQL (`ai_reader` read-only role)
 
 ## Dataset
 
 Source dataset:
 https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store
 
-## Architecture and Star Schema
+## Architecture and Star/Snowflake Schema
 
-The project follows a typical modern data stack pattern: raw ingestion, staging, transformation, and analytics-ready tables.
+The warehouse is organized inside the `marts` schema around a central fact table (`fct_events`) surrounded by dimension tables (`dim_date`, `dim_products`, `dim_category`, `dim_users`). Inference is decoupled behind a standard OpenAI-compatible REST API (`/v1/chat/completions`), keeping the dashboard portable across any local or hosted model provider without code changes.
 
 ```mermaid
 flowchart LR
     A[Source Dataset\nKaggle] --> B[Airflow DAG]
-    B --> C[Raw Files / Staging Layer]
-    C --> D[dbt Models]
-    D --> E[Fact Tables]
-    E --> F[Dimension Tables]
-    F --> G[Analytics / Dashboards]
+    B --> C[Raw & Staging Layers]
+    C --> D[dbt Models\nmarts schema]
+    D --> E[(PostgreSQL Warehouse\ndepartment_store)]
 
-    subgraph StarSchema[Example Star Schema]
-        E[Fact Events\nuser_id, event_type, product_id, category_id, date_id, revenue]
-        F1[Dim Date\norder_date, month, year]
-        F2[Dim Product\nproduct_id, product_name, brand, category]
-        F3[Dim User\nuser_id, age_group, region]
-        F4[Dim Category\ncategory_id, category_name]
+    subgraph MartsSchema[Marts Star / Snowflake Schema]
+        F[marts.fct_events\nevent_key, user_id, product_id, event_type, price_usd, event_date]
+        D1[marts.dim_date\ndate_key, full_date, year, quarter, month, is_weekend]
+        D2[marts.dim_products\nproduct_id, brand, category_id, current_price, initial_price]
+        D3[marts.dim_category\ncategory_id, category_1, category_2, category_3]
+        D4[marts.dim_users\nuser_id, first_seen_at, first_purchase_at, is_buyer]
+        F --> D1
+        F --> D2
+        D2 --> D3
+        F --> D4
     end
 
-    E --> F1
-    E --> F2
-    E --> F3
-    E --> F4
-```
+    E --- MartsSchema
 
-This analytical model is organized around a central fact table that captures customer behavior events and several dimensions that provide context such as time, product, category, and user attributes.
-
-## Setup
-
-This project is intended to run in a local containerized environment using Docker and Airflow. Once the services are started, the Airflow DAG can be triggered to run the ingestion and transformation flow.
-
-### Local setup steps
-
-1. Clone the repository.
-2. Start the containers:
-   ```bash
-   docker-compose up -d
-   ```
-3. Open the Airflow UI and trigger the ingestion and dbt DAG.
-4. Ensure the dataset is downloaded or placed in the expected raw data location.
-5. Run the dbt project from the `data_pipeline_dbt` directory when needed:
-   ```bash
-   cd data_pipeline_dbt
-   dbt run --profiles-dir .
-   ```
-
-## Notes
-
-This repository is focused on data engineering for e-commerce behavior analytics. It is suitable for learning, prototyping, and expanding into more advanced reporting use cases.
+    subgraph AIAnalytics[AI Dynamic Dashboard]
+        UI[Streamlit + Plotly App] -- "1. Prompt + Marts DDL" --> LLM["OpenAI-Compatible LLM API\n(/v1/chat/completions)"]
+        LLM -- "2. JSON (SQL + Chart Spec)" --> UI
+        UI -- "3. Validated SELECT (ai_reader)" --> E
+        E -- "4. Aggregated DataFrame" --> UI
+    end
